@@ -1,0 +1,77 @@
+﻿@page "/Account/ResendEmailConfirmation"
+@using System.ComponentModel.DataAnnotations
+@using System.Text.Encodings.Web
+@using Microsoft.AspNetCore.Identity
+@using TicketBookingApp.Data
+@using TicketBookingApp.Data.Services
+@using System.Text
+@using Microsoft.AspNetCore.WebUtilities
+@inject UserManager<ApplicationUser> UserManager
+@inject SmtpEmailService EmailService
+@inject NavigationManager Nav
+<PageTitle>Повторная отправка подтверждения</PageTitle>
+
+<div class="auth-shell">
+    <div class="auth-card">
+        <h1 class="auth-title">Повторная отправка подтверждения</h1>
+
+        @if (message != null)
+        {
+            <div class="alert @(messageIsError ? "alert-danger" : "alert-success")">@message</div>
+        }
+
+        <EditForm Model="Input" method="post" OnValidSubmit="ResendConfirmation" FormName="resend">
+            <DataAnnotationsValidator />
+            <div class="form-floating mb-3">
+                <InputText @bind-Value="Input.Email" class="form-control" autocomplete="username" placeholder="name@example.com" />
+                <label>Email</label>
+                <ValidationMessage For="() => Input.Email" class="text-danger" />
+            </div>
+            <button type="submit" class="w-100 btn btn-primary btn-lg" disabled="@sending">
+                @(sending ? "Отправка…" : "Отправить")
+            </button>
+        </EditForm>
+    </div>
+</div>
+
+@code {
+    private string? message;
+    private bool messageIsError;
+    private bool sending;
+
+    [SupplyParameterFromForm] private InputModel Input { get; set; } = new();
+
+    async Task ResendConfirmation()
+    {
+        sending = true; message = null;
+
+        var user = await UserManager.FindByEmailAsync(Input.Email);
+        if (user == null)
+        {
+            message = "Пользователь с таким email не найден."; messageIsError = true; sending = false; return;
+        }
+        if (user.EmailConfirmed)
+        {
+            message = "Этот email уже подтверждён — можно входить."; messageIsError = false; sending = false; return;
+        }
+
+        var token = await UserManager.GenerateEmailConfirmationTokenAsync(user);
+        var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
+        var link = $"{Nav.BaseUri}Account/ConfirmEmail?userId={user.Id}&code={code}";
+        var ok = await EmailService.TrySendAsync(user.Email!, "Подтверждение аккаунта",
+            $"Подтвердите аккаунт: <a href=\"{HtmlEncoder.Default.Encode(link)}\">перейти по ссылке</a>");
+
+        message = ok
+            ? $"Письмо действительно отправлено на {user.Email}. Проверьте «Входящие» и «Спам»."
+            : $"Не удалось отправить письмо: {EmailService.LastError}";
+        messageIsError = !ok;
+        sending = false;
+    }
+
+    private sealed class InputModel
+    {
+        [Required(ErrorMessage = "Email обязателен")]
+        [EmailAddress(ErrorMessage = "Некорректный email")]
+        public string Email { get; set; } = "";
+    }
+}

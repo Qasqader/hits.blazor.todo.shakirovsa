@@ -1,0 +1,171 @@
+﻿@page "/Account/Manage"
+@page "/Account/Manage/Index"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.AspNetCore.Components.Authorization
+@using System.ComponentModel.DataAnnotations
+@using TicketBookingApp.Data
+@inject UserManager<ApplicationUser> UserManager
+@inject IEmailSender<ApplicationUser> EmailSender
+@inject AuthenticationStateProvider AuthProvider
+@inject NavigationManager Nav
+<PageTitle>Профиль</PageTitle>
+
+<div class="profile-head mb-4">
+    <div class="avatar">@Initials</div>
+    <div>
+        <h1 class="mb-1">Профиль</h1>
+        <div class="text-muted">@user?.Email</div>
+    </div>
+    <div class="ms-auto">
+        @if (user?.EmailConfirmed == true)
+        {
+            <span class="badge bg-success">email подтверждён</span>
+        }
+        else
+        {
+
+            <span class="badge bg-warning text-dark">email не подтверждён</span>
+        }
+    </div>
+</div>
+
+@if (statusMessage != null)
+{
+    <div class="alert @(statusIsError ? "alert-danger" : "alert-success")">@statusMessage</div>
+}
+
+@if (user == null)
+{
+    <div class="text-center py-5"><span class="spinner-border"></span></div>
+}
+else
+{
+    <div class="row g-4">
+        <div class="col-lg-6">
+            <div class="card panel mb-4">
+                <div class="card-body">
+                    <h2 class="h6 mb-3">Основные данные</h2>
+                    <EditForm Model="profile" OnValidSubmit="SaveProfile" FormName="Profile">
+                        <DataAnnotationsValidator />
+                        <div class="mb-3">
+                            <label class="form-label">Логин</label>
+                            <InputText @bind-Value="profile.UserName" class="form-control" />
+                            <ValidationMessage For="@(() => profile.UserName)" class="validation-message" />
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Телефон</label>
+                            <InputText @bind-Value="profile.PhoneNumber" class="form-control" />
+                        </div>
+                        <button type="submit" class="btn btn-primary">Сохранить</button>
+                    </EditForm>
+                </div>
+            </div>
+
+            @if (!user.EmailConfirmed)
+            {
+                <div class="card panel">
+                    <div class="card-body">
+                        <h2 class="h6 mb-2">Подтверждение email</h2>
+                        <p class="small text-muted">Аккаунт ещё не подтверждён. Отправьте письмо повторно.</p>
+                        <button class="btn btn-outline-primary" @onclick="ResendConfirmation" disabled="@sending">
+                            @(sending ? "Отправка…" : "Отправить письмо ещё раз")
+                        </button>
+                    </div>
+                </div>
+            }
+        </div>
+
+        <div class="col-lg-6">
+            <div class="card panel">
+                <div class="card-body">
+                    <h2 class="h6 mb-3">Смена пароля</h2>
+                    <EditForm Model="password" OnValidSubmit="ChangePassword" FormName="ChangePassword">
+                        <DataAnnotationsValidator />
+                        <div class="mb-3">
+                            <label class="form-label">Текущий пароль</label>
+                            <InputText type="password" @bind-Value="password.OldPassword" class="form-control" />
+                            <ValidationMessage For="@(() => password.OldPassword)" class="validation-message" />
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Новый пароль</label>
+                            <InputText type="password" @bind-Value="password.NewPassword" class="form-control" />
+                            <ValidationMessage For="@(() => password.NewPassword)" class="validation-message" />
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Повторите новый пароль</label>
+                            <InputText type="password" @bind-Value="password.ConfirmPassword" class="form-control" />
+                            <ValidationMessage For="@(() => password.ConfirmPassword)" class="validation-message" />
+                        </div>
+                        <button type="submit" class="btn btn-primary">Изменить пароль</button>
+                    </EditForm>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    ApplicationUser? user;
+    ProfileModel profile = new();
+    PasswordModel password = new();
+    string? statusMessage; bool statusIsError; bool sending;
+
+    string Initials => string.Concat((user?.UserName ?? "?").Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(w => char.ToUpper(w[0])));
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthProvider.GetAuthenticationStateAsync();
+        user = await UserManager.GetUserAsync(state.User);
+        if (user != null) profile = new ProfileModel { UserName = user.UserName, PhoneNumber = user.PhoneNumber };
+    }
+
+    async Task SaveProfile()
+    {
+        if (user == null) return;
+        user.UserName = profile.UserName;
+        user.PhoneNumber = profile.PhoneNumber;
+        var result = await UserManager.UpdateAsync(user);
+        SetStatus(result.Succeeded ? "Профиль сохранён." : string.Join(" ", result.Errors.Select(e => e.Description)), !result.Succeeded);
+    }
+
+    async Task ResendConfirmation()
+    {
+        if (user == null) return;
+        sending = true;
+        var token = await UserManager.GenerateEmailConfirmationTokenAsync(user);
+        var link = $"{Nav.BaseUri}Account/ConfirmEmail?userId={user.Id}&code={Uri.EscapeDataString(token)}";
+        await EmailSender.SendConfirmationLinkAsync(user, user.Email!, link);
+        sending = false;
+        SetStatus($"Письмо подтверждения отправлено на {user.Email}.", false);
+    }
+
+    async Task ChangePassword()
+    {
+        if (user == null) return;
+        var result = await UserManager.ChangePasswordAsync(user, password.OldPassword!, password.NewPassword!);
+        SetStatus(result.Succeeded ? "Пароль изменён." : string.Join(" ", result.Errors.Select(e => e.Description)), !result.Succeeded);
+        if (result.Succeeded) password = new PasswordModel();
+    }
+
+    void SetStatus(string msg, bool error) { statusMessage = msg; statusIsError = error; }
+
+    public class ProfileModel
+    {
+        [Required(ErrorMessage = "Логин обязателен")]
+        public string? UserName { get; set; }
+        public string? PhoneNumber { get; set; }
+    }
+
+    public class PasswordModel
+    {
+        [Required(ErrorMessage = "Введите текущий пароль")]
+        public string? OldPassword { get; set; }
+        [Required(ErrorMessage = "Введите новый пароль")]
+        [StringLength(100, MinimumLength = 6, ErrorMessage = "Минимум 6 символов")]
+        public string? NewPassword { get; set; }
+        [Compare(nameof(NewPassword), ErrorMessage = "Пароли не совпадают")]
+        public string? ConfirmPassword { get; set; }
+    }
+}

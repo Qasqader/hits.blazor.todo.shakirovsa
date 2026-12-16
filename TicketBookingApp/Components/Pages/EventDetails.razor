@@ -1,0 +1,117 @@
+﻿@page "/events/{Id:int}"
+@rendermode InteractiveServer
+@inject ITicketService ticketService
+@inject UserManager<ApplicationUser> userManager
+@inject AuthenticationStateProvider authProvider
+<PageTitle>@(ev?.Title ?? "Событие")</PageTitle>
+
+@if (ev == null)
+{
+    <div class="text-center py-5"><span class="spinner-border"></span></div>
+}
+else
+{
+    <a href="/" class="back-link mb-3 d-inline-block">← К афише</a>
+    <div class="row g-4">
+        <div class="col-lg-7">
+            <span class="category-chip mb-2 d-inline-block">@ev.Category</span>
+            <h1 class="event-title-lg">@ev.Title</h1>
+            <p class="event-desc">@ev.Description</p>
+            <div class="event-meta mb-3">
+                <div>📍 @ev.Venue</div>
+                <div>🗓 @ev.StartsAt.ToString("dd.MM.yyyy HH:mm")</div>
+            </div>
+            <h2 class="h6 mt-4">Свободные места</h2>
+            <div class="d-flex flex-wrap gap-2">
+                @foreach (var t in available)
+                {
+                    <span class="seat-chip">@t.SeatNumber</span>
+                }
+                @if (!available.Any())
+                {
+                    <span class="text-muted">Свободных билетов нет.</span>
+                }
+            </div>
+        </div>
+
+        <div class="col-lg-5">
+            <div class="card buy-panel">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-muted">Цена за билет</span>
+                        <span class="event-price">@ev.Price.ToString("N0") ₽</span>
+                    </div>
+                    <label class="form-label">Количество</label>
+                    <select class="form-select mb-3" @bind="quantity">
+                        @for (int i = 1; i <= Math.Max(1, Math.Min(available.Count(), 10)); i++)
+                        {
+                            <option value="@i">@i</option>
+                        }
+                    </select>
+                    <div class="d-flex justify-content-between mb-3">
+                        <span class="text-muted">Итого</span>
+                        <b>@((ev.Price * quantity).ToString("N0")) ₽</b>
+                    </div>
+
+                    <AuthorizeView>
+                        <Authorized>
+                            <button class="btn btn-buy w-100" @onclick="BuyAsync" disabled="@(buying || !available.Any())">
+                                @(buying ? "Оформление…" : "Забронировать")
+                            </button>
+                        </Authorized>
+                        <NotAuthorized>
+                            <a class="btn btn-buy w-100" href="/Account/Login">Войти, чтобы купить</a>
+                        </NotAuthorized>
+                    </AuthorizeView>
+
+                    @if (error != null)
+                    {
+                        <div class="alert alert-danger mt-3 mb-0">@error</div>
+                    }
+                    @if (confirmation != null)
+                    {
+                        <div class="confirm-panel mt-3">
+                            <div class="confirm-title">Бронь подтверждена ✅</div>
+                            <div>Код: <b>@confirmation.ConfirmationCode</b></div>
+                            <div>Билетов: @confirmation.Tickets.Count · @confirmation.TotalPrice.ToString("N0") ₽</div>
+                            <div class="small text-muted">Подтверждение отправлено на @confirmation.ContactEmail</div>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+    Event? ev;
+    IEnumerable<Ticket> available = Array.Empty<Ticket>();
+    int quantity = 1;
+    bool buying;
+    Booking? confirmation;
+    string? error;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    async Task LoadAsync()
+    {
+        ev = await ticketService.GetEventAsync(Id);
+        available = await ticketService.GetAvailableTicketsAsync(Id);
+    }
+
+    async Task BuyAsync()
+    {
+        error = null; buying = true;
+        try
+        {
+            var state = await authProvider.GetAuthenticationStateAsync();
+            var user = await userManager.GetUserAsync(state.User);
+            if (user == null) { error = "Войдите в аккаунт."; return; }
+            confirmation = await ticketService.PurchaseAsync(Id, quantity, user.Id, user.Email!, user.FullName ?? user.Email!);
+            await LoadAsync();
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { buying = false; }
+    }
+}
